@@ -59,6 +59,8 @@ def report(lines):
         m = EXCEPTION.match(body)
         if m:
             findings.append('Exception: ' + m[1])
+            if re.match(r'^(?:Caused by:\s+)?java\.lang\.IllegalStateException: The Crashlytics build ID is missing\.', body):
+                findings.append('Root cause: Crashlytics build ID missing')
             provider = PROVIDER.match(body)
             if provider:
                 findings.append('Provider class: ' + provider[1])

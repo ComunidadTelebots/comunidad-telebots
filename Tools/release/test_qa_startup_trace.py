@@ -56,6 +56,17 @@ class TraceTest(unittest.TestCase):
             line(5, 'am_anr', '[0,89,org.comunidadtelebots.dev.other,1,private]'),
         ]), ['App event: am_anr'])
 
+    def test_crashlytics_build_id_message_is_classified_and_redacted(self):
+        self.assertEqual(report([
+            line(17, 'AndroidRuntime', 'FATAL EXCEPTION: main'),
+            line(17, 'AndroidRuntime', 'Process: org.comunidadtelebots.dev, PID: 17'),
+            line(17, 'AndroidRuntime', 'Caused by: java.lang.IllegalStateException: The Crashlytics build ID is missing. private-tail'),
+            line(17, 'AndroidRuntime', 'Caused by: java.lang.IllegalArgumentException: The Crashlytics build ID is missing. unrelated'),
+        ]), [
+            'App fatal exception', 'Exception: java.lang.IllegalStateException',
+            'Root cause: Crashlytics build ID missing', 'Exception: java.lang.IllegalArgumentException',
+        ])
+
     def test_child_process(self):
         self.assertEqual(report([
             line(5, 'am_crash', '[0,88,org.comunidadtelebots.dev:push,1,private]'),

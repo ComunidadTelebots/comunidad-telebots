@@ -1,0 +1,92 @@
+name: Android QA · Validar arranque DEV con Crashlytics
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/qa-android-firebase-startup.yml'
+      - 'gradle/firebase.gradle'
+      - 'Tools/release/qa_startup_trace.py'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-boot:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure a synthetic Firebase app and a disposable signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p TMessagesProj/config
+          keytool -genkeypair -keystore TMessagesProj/config/release.keystore -storetype PKCS12 \
+            -storepass qa-throwaway -keypass qa-throwaway -alias local-qa \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Local QA only'
+          cp Tools/release/BuildVars.java.template TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          python3 - <<'PY'
+          import json, pathlib
+          config = {
+              'project_info': {'project_number': '123456789012', 'project_id': 'telebots-local-qa'},
+              'client': [{
+                  'client_info': {
+                      'mobilesdk_app_id': '1:123456789012:android:0123456789abcdef',
+                      'android_client_info': {'package_name': 'org.comunidadtelebots.dev'},
+                  },
+                  'api_key': [{'current_key': 'qa-placeholder-not-a-credential'}],
+              }],
+              'configuration_version': '1',
+          }
+          pathlib.Path('TMessagesProj_App/google-services.json').write_text(json.dumps(config), encoding='utf-8')
+          PY
+      - name: Install Android SDK and compile DEV (x86_64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1' 'platform-tools'
+          java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain \
+            :TMessagesProj_App:assembleAfatRelease --no-daemon --max-workers=2 --console=plain \
+            -PAPP_CHANNEL=dev -PCOMMUNITY_BUILD_ABIS=x86_64 -PENABLE_FIREBASE=auto \
+            -PRELEASE_STORE_PASSWORD=qa-throwaway -PRELEASE_KEY_ALIAS=local-qa -PRELEASE_KEY_PASSWORD=qa-throwaway \
+            -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process \
+            '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g'
+          apk="$(python3 Tools/release/select_apk.py --build-root TMessagesProj_App/build --channel dev)"
+          cp "$apk" "$RUNNER_TEMP/qa-dev.apk"
+      - name: Require Firebase configuration and a Crashlytics ID in the APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources "$RUNNER_TEMP/qa-dev.apk" > "$RUNNER_TEMP/qa-resources"
+          grep -Eq '^[[:space:]]*resource 0x[0-9a-f]+ string/google_app_id([[:space:]]|$)' "$RUNNER_TEMP/qa-resources"
+          grep -Eq '^[[:space:]]*resource 0x[0-9a-f]+ string/com\.google\.firebase\.crashlytics\.mapping_file_id([[:space:]]|$)' "$RUNNER_TEMP/qa-resources"
+          echo 'PACKAGING: Firebase registration and Crashlytics build ID present'
+      - name: Check hardware acceleration
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          if ! (test -r /dev/kvm && test -w /dev/kvm); then
+            sudo chown "$(id -u)" /dev/kvm
+            sudo chmod u+rw /dev/kvm
+          fi
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Check cold start on Android 15 (x86_64)
+        uses: ReactiveCircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 900
+          disable-animations: true
+          script: adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && bash Tools/release/qa_replay_candidate.sh "$RUNNER_TEMP/qa-dev.apk" phone

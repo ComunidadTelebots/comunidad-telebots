@@ -27,3 +27,14 @@ jobs:
           python3 Tools/tests/test_community_compatibility.py
           python3 Tools/tests/test_low_memory_policy.py
           python3 Tools/tests/test_community_performance.py
+      - name: Historical Android design and feature-year policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/tests/test_client_design_history.py
+          classes="$(mktemp -d)"
+          trap 'rm -rf -- "$classes"' EXIT
+          javac -d "$classes" \
+            TMessagesProj/src/main/java/org/telegram/messenger/DesignFeaturePolicy.java \
+            Tools/tests/DesignFeaturePolicyTest.java
+          java -cp "$classes" DesignFeaturePolicyTest

@@ -1,0 +1,154 @@
+name: Android QA · Empaquetado ARM64 DEV sin credenciales
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/qa-android-arm64-package.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  arm64-package:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify the exact candidate commit
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          echo "CANDIDATE: $CANDIDATE_SHA"
+      - uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure a synthetic Firebase app and a disposable signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p TMessagesProj/config
+          # Generate outside the checkout: the repository already ships a keystore.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/qa-signing.p12" -storetype PKCS12 \
+            -storepass qa-throwaway -keypass qa-throwaway -alias local-qa \
+            -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Local QA only'
+          install -m 600 "$RUNNER_TEMP/qa-signing.p12" TMessagesProj/config/release.keystore
+          cp Tools/release/BuildVars.java.template TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          python3 - <<'PY'
+          import json, pathlib
+          config = {
+              'project_info': {'project_number': '123456789012', 'project_id': 'telebots-local-qa'},
+              'client': [{
+                  'client_info': {
+                      'mobilesdk_app_id': '1:123456789012:android:0123456789abcdef',
+                      'android_client_info': {'package_name': 'org.comunidadtelebots.dev'},
+                  },
+                  'api_key': [{'current_key': 'qa-placeholder-not-a-credential'}],
+              }],
+              'configuration_version': '1',
+          }
+          pathlib.Path('TMessagesProj_App/google-services.json').write_text(json.dumps(config), encoding='utf-8')
+          PY
+      - name: Install Android SDK and compile DEV (arm64-v8a)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1' 'platform-tools'
+          java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain \
+            :TMessagesProj_App:assembleAfatRelease --no-daemon --max-workers=2 --console=plain \
+            -PAPP_CHANNEL=dev -PCOMMUNITY_BUILD_ABIS=arm64-v8a -PENABLE_FIREBASE=auto \
+            -PRELEASE_STORE_PASSWORD=qa-throwaway -PRELEASE_KEY_ALIAS=local-qa -PRELEASE_KEY_PASSWORD=qa-throwaway \
+            -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process \
+            '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g'
+          apk="$(python3 Tools/release/select_apk.py --build-root TMessagesProj_App/build --channel dev)"
+          cp "$apk" "$RUNNER_TEMP/qa-dev.apk"
+      - name: Require Firebase configuration and a Crashlytics ID in the APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources "$RUNNER_TEMP/qa-dev.apk" > "$RUNNER_TEMP/qa-resources"
+          grep -Eq '^[[:space:]]*resource 0x[0-9a-f]+ string/google_app_id([[:space:]]|$)' "$RUNNER_TEMP/qa-resources"
+          grep -Eq '^[[:space:]]*resource 0x[0-9a-f]+ string/com\.google\.firebase\.crashlytics\.mapping_file_id([[:space:]]|$)' "$RUNNER_TEMP/qa-resources"
+          echo 'PACKAGING: Firebase registration and Crashlytics build ID present'
+      - name: Check disposable signer, package, ABI and 16 KiB alignment (static only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk="$RUNNER_TEMP/qa-dev.apk"
+          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/qa-cert"
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/qa-cert" | tr '[:upper:]' '[:lower:]')"
+          expected="$(keytool -exportcert -alias local-qa -keystore "$RUNNER_TEMP/qa-signing.p12" -storepass qa-throwaway | sha256sum | cut -d' ' -f1)"
+          [[ "$actual" =~ ^[0-9a-f]{64}$ ]]
+          test "$actual" = "$expected"
+          echo 'SIGNATURE: PASS (disposable QA certificate only)'
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/qa-badging"
+          grep -Fq "package: name='org.comunidadtelebots.dev'" "$RUNNER_TEMP/qa-badging"
+          if grep -Eq 'application-debuggable|application-testOnly' "$RUNNER_TEMP/qa-badging"; then exit 1; fi
+          grep -E '^package: |^sdkVersion:|^targetSdkVersion:|^native-code:' "$RUNNER_TEMP/qa-badging"
+          echo 'PACKAGE: PASS'
+          sha256sum "$apk"
+          python3 - "$apk" <<'PY'
+          import pathlib, struct, sys, zipfile
+          sys.path.insert(0, 'Tools/release')
+          from verify_play_bundle import validate_native_archive
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              names = [name for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')]
+              if not names or any(len(name.split('/')) != 3 or name.split('/')[1] != 'arm64-v8a' for name in names):
+                  raise SystemExit('ABI: FAIL (expected only ARM64 native libraries)')
+              for name in names:
+                  with archive.open(name) as so:
+                      header = so.read(20)
+                  if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', header, 18)[0] != 183:
+                      raise SystemExit('ABI: FAIL (not AArch64 ELF): ' + pathlib.PurePosixPath(name).name)
+              print('ABI: PASS (ARM64 only, AArch64 ELF)')
+              native = validate_native_archive(archive)
+              print('ELF PT_LOAD 16 KiB: PASS (' + str(len(native)) + ' native libraries)')
+          PY
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          echo 'ZIP alignment 16 KiB: PASS'
+          echo 'INSTALL/BOOT/16 KiB runtime: NOT VERIFIED (cross-build only)'
+          echo 'UPDATE/DISTRIBUTION: NOT VERIFIED (disposable signing; diagnostic artifact only)'
+      - name: Prepare clearly labelled ARM64 diagnostic download
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/telebots-arm64-diagnostic"
+          mkdir -p "$out"
+          install -m 644 "$RUNNER_TEMP/qa-dev.apk" "$out/telebots-dev-arm64-QA-only.apk"
+          cd "$out"
+          sha256sum telebots-dev-arm64-QA-only.apk > SHA256SUMS.txt
+          {
+            printf 'Commit: %s\n' "$CANDIDATE_SHA"
+            echo 'Solo diagnóstico: Firebase sintético y firma temporal.'
+            echo 'No se ha probado instalación, arranque ni inicio de sesión en ARM64.'
+            echo 'No es una actualización ni una APK de distribución.'
+          } > LEEME.txt
+      - name: Save ARM64 diagnostic APK in GitHub Actions
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: telebots-dev-arm64-QA-only-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/telebots-arm64-diagnostic/telebots-dev-arm64-QA-only.apk
+            ${{ runner.temp }}/telebots-arm64-diagnostic/SHA256SUMS.txt
+            ${{ runner.temp }}/telebots-arm64-diagnostic/LEEME.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove disposable build inputs
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "$RUNNER_TEMP/qa-signing.p12" "$RUNNER_TEMP/qa-dev.apk" "$RUNNER_TEMP/qa-resources" "$RUNNER_TEMP/qa-cert" "$RUNNER_TEMP/qa-badging" TMessagesProj/config/release.keystore TMessagesProj_App/google-services.json TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java

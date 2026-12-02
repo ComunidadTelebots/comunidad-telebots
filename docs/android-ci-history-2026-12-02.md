@@ -17,3 +17,7 @@ Ver [las 181 ejecuciones en CSV](android-ci-history-2026-12-02.csv). Un fallo de
 ## Resultado mínimo para una APK de entrega
 
 Registrar SHA, canal, variante, paquete, versión, certificado y SHA-256; compilación; alineación del ZIP y ELF por ABI; artefacto existente; instalación, arranque y comprobaciones de UI; y distinguir ARM64 real de x86_64. Cualquier fase sin evidencia queda como no verificada. La documentación y este lint no publican APK, no cambian firmas y no sustituyen las pruebas de dispositivo.
+
+## Reintentos acotados de Gradle en QA
+
+El helper `Tools/release/qa_gradle_with_maven_retry.sh` permite hasta dos reintentos, esperando 45 y 90 segundos, solo ante un HTTP 429 de Maven Central al resolver el classpath. Conserva el código de salida original. Los fallos de compilador, manifiesto, otro host o fase no se reintentan. Está probado en CI con casos sintéticos y queda disponible para el workflow de empaquetado sin secretos; no reabre, sustituye ni firma un build en curso.

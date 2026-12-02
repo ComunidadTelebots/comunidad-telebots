@@ -4,10 +4,14 @@ on:
     branches: [dev]
     paths:
       - '.github/workflows/**'
+      - 'Tools/release/qa_gradle_with_maven_retry.sh'
+      - 'Tools/tests/test_qa_gradle_maven_retry.py'
   push:
     branches: [dev]
     paths:
       - '.github/workflows/**'
+      - 'Tools/release/qa_gradle_with_maven_retry.sh'
+      - 'Tools/tests/test_qa_gradle_maven_retry.py'
 
 permissions:
   contents: read
@@ -36,3 +40,9 @@ jobs:
           printf '%s  %s\n' '023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757' "$tmp/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
           "$tmp/actionlint" -oneline -no-color -shellcheck= -pyflakes= .github/workflows/*.yml
+      - name: Validate bounded Maven Central retry
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n Tools/release/qa_gradle_with_maven_retry.sh
+          python3 Tools/tests/test_qa_gradle_maven_retry.py

@@ -9,6 +9,8 @@ ABIS = {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}
 STAGES = {"alfa", "beta", "rc", "stable"}
 ANDROID_64 = {"arm64-v8a", "x86_64"}
 MAX_MULTIPART_BYTES = 50_000_000
+# Native Serverless SDK caps the response when fetching APK bytes from GitHub.
+MAX_SERVERLESS_FETCH_BYTES = 30_000_000
 
 
 def require(condition, label):
@@ -66,7 +68,7 @@ def plan(apk_path, evidence, policy):
                 "upgrade and UI tests missing")
     if stage == "stable":
         require(evidence.get("publication_approved") is True, "stable publication approval missing")
-    method = "document" if size <= MAX_MULTIPART_BYTES else "release_link"
+    method = "document" if size <= min(MAX_MULTIPART_BYTES, MAX_SERVERLESS_FETCH_BYTES) else "release_link"
     link = None
     if method == "release_link":
         link = evidence.get("public_release_asset")

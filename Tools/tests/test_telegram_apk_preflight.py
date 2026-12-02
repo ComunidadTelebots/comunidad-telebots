@@ -75,7 +75,7 @@ class ReleasePreflightTest(unittest.TestCase):
             self.check()
 
     def test_large_apk_and_unverified_download_cannot_pass(self):
-        with patch("telegram_apk_preflight.MAX_MULTIPART_BYTES", 1):
+        with patch("telegram_apk_preflight.MAX_SERVERLESS_FETCH_BYTES", 1):
             with self.assertRaisesRegex(ValueError, "large APK"):
                 self.check()
             self.report["public_release_asset"] = (

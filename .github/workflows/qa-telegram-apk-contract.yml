@@ -24,3 +24,6 @@ jobs:
           PYTHONPATH=Tools/release python3 Tools/tests/test_telegram_apk_preflight.py
           node --input-type=module --check < Tools/telegram-serverless/tgcloud/handlers/message.js
           node --input-type=module --check < Tools/telegram-serverless/tgcloud/lib/release-config.js
+          node --input-type=module --check < Tools/telegram-serverless/tgcloud/schema.js
+          node --input-type=module --check < Tools/telegram-serverless/tgcloud/lib/release-stats.js
+          node --test Tools/telegram-serverless/test/release-stats.test.mjs

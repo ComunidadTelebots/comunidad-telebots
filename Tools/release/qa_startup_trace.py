@@ -6,7 +6,17 @@ from pathlib import Path
 ENTRY = re.compile(r'^\S+\s+\S+\s+(\d+)\s+\d+\s+[VDIWEF]\s+([\w.]+)\s*:\s?(.*)$')
 IDENT = r'[A-Za-z_$][A-Za-z0-9_$]*'
 EXCEPTION = re.compile(rf'^(?:Caused by:\s+)?((?:{IDENT}\.)*{IDENT}(?:Exception|Error))(?=[:\s]|$)')
-FRAME = re.compile(rf'^\s*at ((?:org\.telegram|org\.comunidadtelebots)(?:\.{IDENT})+)\(({IDENT}\.(?:java|kt)):(\d{{1,6}})\)\s*$')
+METHOD = rf'(?:{IDENT}|<init>|<clinit>)'
+LOCATION = rf'(?:{IDENT}(?:\.(?:java|kt))?:\d{{1,6}}|Unknown Source|Native Method)'
+FRAME = re.compile(rf'^\s*at ((?:{IDENT}\.)*{IDENT}\.{METHOD})\(({LOCATION})\)\s*$')
+FAMILIES = {
+    'Unable to instantiate application': 'application instantiation',
+    'Unable to create application': 'application initialization',
+    'Unable to instantiate activity': 'activity instantiation',
+    'Unable to start activity': 'activity startup',
+    'Unable to get provider': 'provider initialization',
+    'Default FirebaseApp is not initialized': 'Firebase default app not initialized',
+}
 PROCESS = re.compile(r'^Process: (org\.comunidadtelebots\.dev(?::[\w.]+)?), PID: (\d+)\s*$')
 FATAL = re.compile(r'^FATAL EXCEPTION(?::|$)')
 PACKAGE_FIELD = re.compile(r'(?:^|[,\[])\s*org\.comunidadtelebots\.dev(?::[\w.]+)?\s*(?=,|\])')
@@ -46,9 +56,13 @@ def report(lines):
         m = EXCEPTION.match(body)
         if m:
             findings.append('Exception: ' + m[1])
+            for signal, label in FAMILIES.items():
+                if signal in body:
+                    findings.append('Failure phase: ' + label)
         m = FRAME.match(body)
         if m:
-            findings.append(f'App frame: {m[1]} ({m[2]}:{m[3]})')
+            owner = 'App frame' if m[1].startswith(('org.telegram.', 'org.comunidadtelebots.')) else 'Stack frame'
+            findings.append(f'{owner}: {m[1]} ({m[2]})')
     return list(dict.fromkeys(findings))[:25]
 
 

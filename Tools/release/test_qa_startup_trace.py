@@ -21,7 +21,23 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(report(lines), [
             'App fatal exception', 'Exception: java.lang.IllegalStateException',
             'App frame: org.telegram.messenger.ApplicationLoader.onCreate (ApplicationLoader.java:37)',
+            'Stack frame: java.lang.ClassLoader.loadClass (ClassLoader.java:17)',
             'Exception: java.io.IOException',
+        ])
+
+    def test_redacted_obfuscated_frames_and_phase(self):
+        self.assertEqual(report([
+            line(17, 'AndroidRuntime', 'FATAL EXCEPTION: main'),
+            line(17, 'AndroidRuntime', 'Process: org.comunidadtelebots.dev, PID: 17'),
+            line(17, 'AndroidRuntime', 'java.lang.RuntimeException: Unable to get provider secret.account'),
+            line(17, 'AndroidRuntime', '    at x.y.a.<init>(SourceFile:42)'),
+            line(17, 'AndroidRuntime', '    at android.app.ActivityThread.installProvider(Unknown Source)'),
+            line(17, 'AndroidRuntime', '    at x.y.a.a(/private/user/path.java:42)'),
+        ]), [
+            'App fatal exception', 'Exception: java.lang.RuntimeException',
+            'Failure phase: provider initialization',
+            'Stack frame: x.y.a.<init> (SourceFile:42)',
+            'Stack frame: android.app.ActivityThread.installProvider (Unknown Source)',
         ])
 
     def test_unrelated_or_mismatched_pid(self):

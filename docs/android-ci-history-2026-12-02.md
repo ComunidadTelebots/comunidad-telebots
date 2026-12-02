@@ -1,0 +1,23 @@
+# Historial de compilaciones Android y prevención de regresiones
+
+Muestra del 2 de diciembre de 2026 UTC: 243 ejecuciones de Actions inventariadas, 181 ejecuciones de flujos de APK, AAB o empaquetado Android analizadas por job/fase, y 31 jobs fallidos del alcance inspeccionados por log. El grafo Git local contiene 882 commits en ramas públicas; 544 afectan a CI, Gradle, manifiestos o controles de release. Se contrastaron cambios relevantes y las revisiones exactas de los YAML problemáticos; no es una revisión línea por línea de todos los archivos del fork ni de upstream.
+
+Ver [las 181 ejecuciones en CSV](android-ci-history-2026-12-02.csv). Un fallo de infraestructura o una ejecución sin job no es un fallo demostrado de la APK. Los estados de esa muestra son históricos.
+
+## Causas y controles
+
+1. **121 de android-apk y 14 del workflow antiguo normal-stable no lanzaron jobs.** Las cinco variantes históricas de YAML agrupadas por blob fallan con actionlint por usar runner.temp en env del job, antes de que exista un runner. El [commit 0e982d9](https://github.com/ComunidadTelebots/comunidad-telebots/commit/0e982d9dea2150eca0665f648bbd3edec0798077) corrigió el uso en android-apk. El renombrado introdujo un bloqueo distinto: no usar el nombre anterior como guardia del repositorio. [PR #19](https://github.com/ComunidadTelebots/comunidad-telebots/pull/19). Este PR propone lint temprano en PR a DEV.
+2. **Samsung #1, #2, #11 y #12:** el mínimo 21 no es compatible con los mínimos 23/24 de las dependencias Firebase concretas. Ejecutar processAfatReleaseMainManifest antes de compilar el cuerpo de la APK y validar el mínimo por variante, sin overrideLibrary.
+3. **Samsung #3 y #4:** ELF de 32 bits con páginas de 4 KiB se rechazó aplicando la regla de 16 KiB de los ABIs de 64 bits. Validar ELF por ABI y ZIP por separado y distinguirlo de arrancar realmente con PAGE_SIZE=16384.
+4. **Samsung #5, #7 y #14:** fallo previo a instalar, por emulación sin aceleración o por ADB/input. **#9, #13, #15 y #16:** contrato del guion incorrecto (pipefail en sh, no encuentra script o se pierde la variable entre shells). Ejecutar un único guion con shell declarado, probar el contrato antes de compilar, comprobar aceleración y publicar estado de infraestructura separado de la app.
+5. **Samsung #17, #18 y #19:** #17 sí instaló, pero no dejó evidencia causal de por qué falló el arranque. #18 instaló y registró IllegalStateException, no atribuida al mismo componente con evidencia independiente. #19 instaló y acabó en Crashlytics sin ID: reproducido en [ambos perfiles](https://github.com/ComunidadTelebots/comunidad-telebots/actions/runs/46984318051). Exigir el recurso dentro de la APK con Firebase y observar el proceso tras instalar antes de anunciarla como funcional. La [corrección x86_64](https://github.com/ComunidadTelebots/comunidad-telebots/actions/runs/46985645405) no prueba ARM64 físico ni login.
+6. **Samsung #10 y la prueba x86_64 #5:** hubo HTTP 429 de Maven Central resolviendo Kotlin. No rebajar versiones por ese motivo ni reintentar un fallo de código. Siguiente mejora: reducir ejecuciones redundantes, aprovechar caché de dependencias y reintentar con espera solo los fallos transitorios identificados.
+7. **Firma, metadatos, recursos y Play:** varias ejecuciones antiguas se detenían por clave de firma ausente, parser de aapt o recursos XML inválidos; una prueba se ejecutó sin descubrir casos. Validar credenciales sin mostrar sus valores, mantener las claves fuera del PR, usar metadatos del APK exacto y probar el parser, prevalidar recursos y exigir descubrimiento real de tests. No confundir firma temporal con actualización ni con la clave de subida de Play.
+
+## Resultado mínimo para una APK de entrega
+
+Registrar SHA, canal, variante, paquete, versión, certificado y SHA-256; compilación; alineación del ZIP y ELF por ABI; artefacto existente; instalación, arranque y comprobaciones de UI; y distinguir ARM64 real de x86_64. Cualquier fase sin evidencia queda como no verificada. La documentación y este lint no publican APK, no cambian firmas y no sustituyen las pruebas de dispositivo.
+
+## Reintentos acotados de Gradle en QA
+
+El helper `Tools/release/qa_gradle_with_maven_retry.sh` permite hasta dos reintentos, esperando 45 y 90 segundos, solo ante un HTTP 429 de Maven Central al resolver el classpath. Conserva el código de salida original. Los fallos de compilador, manifiesto, otro host o fase no se reintentan. Está probado en CI con casos sintéticos y queda disponible para el workflow de empaquetado sin secretos; no reabre, sustituye ni firma un build en curso.

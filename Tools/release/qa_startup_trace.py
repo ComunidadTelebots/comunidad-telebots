@@ -1,0 +1,60 @@
+"""Summarize Android crash evidence without printing raw messages or personal data."""
+import re
+import sys
+from pathlib import Path
+
+ENTRY = re.compile(r'^\S+\s+\S+\s+(\d+)\s+\d+\s+[VDIWEF]\s+([\w.]+)\s*:\s?(.*)$')
+IDENT = r'[A-Za-z_$][A-Za-z0-9_$]*'
+EXCEPTION = re.compile(rf'^(?:Caused by:\s+)?((?:{IDENT}\.)*{IDENT}(?:Exception|Error))(?=[:\s]|$)')
+FRAME = re.compile(rf'^\s*at ((?:org\.telegram|org\.comunidadtelebots)(?:\.{IDENT})+)\(({IDENT}\.(?:java|kt)):(\d{{1,6}})\)\s*$')
+PROCESS = re.compile(r'^Process: (org\.comunidadtelebots\.dev(?::[\w.]+)?), PID: (\d+)\s*$')
+FATAL = re.compile(r'^FATAL EXCEPTION(?::|$)')
+PACKAGE_FIELD = re.compile(r'(?:^|[,\[])\s*org\.comunidadtelebots\.dev(?::[\w.]+)?\s*(?=,|\])')
+
+
+def report(lines):
+    findings = []
+    pending = {}
+    active = set()
+    for line in lines:
+        match = ENTRY.match(line)
+        if not match:
+            continue
+        pid, tag, body = match.groups()
+        if tag in {'am_crash', 'am_anr'} and PACKAGE_FIELD.search(body):
+            findings.append('App event: ' + tag)
+        if tag != 'AndroidRuntime':
+            continue
+        if FATAL.match(body):
+            pending[pid] = True
+            active.discard(pid)
+            continue
+        p = PROCESS.match(body)
+        if p:
+            if pending.pop(pid, False) and p[2] == pid:
+                active.add(pid)
+                findings.append('App fatal exception')
+            else:
+                active.discard(pid)
+            continue
+        if body.startswith('Process:'):
+            active.discard(pid)
+            pending.pop(pid, None)
+            continue
+        if pid not in active:
+            continue
+        m = EXCEPTION.match(body)
+        if m:
+            findings.append('Exception: ' + m[1])
+        m = FRAME.match(body)
+        if m:
+            findings.append(f'App frame: {m[1]} ({m[2]}:{m[3]})')
+    return list(dict.fromkeys(findings))[:25]
+
+
+if __name__ == '__main__':
+    records = report(Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace').splitlines())
+    if records:
+        print('\n'.join(records))
+        raise SystemExit(10)
+    print('No correlated app crash or ANR in the captured buffers.')

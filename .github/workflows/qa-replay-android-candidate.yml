@@ -1,0 +1,63 @@
+name: Android QA · Reproducir arranque del candidato 19
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/qa-replay-android-candidate.yml'
+      - 'Tools/release/qa_replay_candidate.sh'
+      - 'Tools/release/qa_startup_trace.py'
+      - 'Tools/release/test_qa_startup_trace.py'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [phone, tablet-layout]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Validate diagnostic parser
+        run: |
+          bash -n Tools/release/qa_replay_candidate.sh
+          python3 -m unittest discover -s Tools/release -p test_qa_startup_trace.py
+      - name: Download and verify the exact candidate from Actions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --max-time 120 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -o "$RUNNER_TEMP/qa-candidate.zip" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/15187413906/zip"
+          echo "8e9c22d2859200be64c794ed8c178612370c1e22799ab49d0773a6d09fcf7006  $RUNNER_TEMP/qa-candidate.zip" | sha256sum --check
+          unzip -p "$RUNNER_TEMP/qa-candidate.zip" telebots-dev-universal.apk > "$RUNNER_TEMP/qa-candidate.apk"
+          echo "568b77ec0dedd53b1fb5162bdb3b14e191813944590046d2e8682baed67e6e4c  $RUNNER_TEMP/qa-candidate.apk" | sha256sum --check
+      - name: Check hardware acceleration
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          if ! (test -r /dev/kvm && test -w /dev/kvm); then
+            sudo chown "$(id -u)" /dev/kvm
+            sudo chmod u+rw /dev/kvm
+          fi
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Replay on Android 15 (x86_64)
+        uses: ReactiveCircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 900
+          disable-animations: true
+          script: bash Tools/release/qa_replay_candidate.sh "$RUNNER_TEMP/qa-candidate.apk" "${{ matrix.profile }}"

@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'ComunidadTelebots/Telegram'
+    if: github.repository_id == '1124928008'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     environment: android-${{ inputs.format == 'play-aab' && 'stable' || inputs.channel || 'dev' }}
@@ -160,6 +160,15 @@ jobs:
           zipalign -c -P 16 4 "$apk"
           aapt dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
           grep -Fq "package: name='org.comunidadtelebots.$CHANNEL'" "$RUNNER_TEMP/apk-badging.txt"
+          # FirebaseInitProvider starts before the first screen. A configured
+          # Firebase APK must contain the mapping ID injected by Crashlytics.
+          aapt2 dump resources "$apk" > "$RUNNER_TEMP/apk-resources.txt"
+          if grep -Eq '^[[:space:]]*resource 0x[0-9a-f]+ string/google_app_id([[:space:]]|$)' "$RUNNER_TEMP/apk-resources.txt" &&
+             ! grep -Eq '^[[:space:]]*resource 0x[0-9a-f]+ string/(com\.google\.firebase\.crashlytics\.mapping_file_id|com\.crashlytics\.android\.build_id)([[:space:]]|$)' "$RUNNER_TEMP/apk-resources.txt"; then
+            echo '::error::Firebase APK is missing the Crashlytics build ID'
+            exit 1
+          fi
+          rm -f -- "$RUNNER_TEMP/apk-resources.txt"
           if grep -q 'application-debuggable' "$RUNNER_TEMP/apk-badging.txt"; then exit 1; fi
           mkdir -p artifacts
           cp "$apk" "artifacts/telebots-$CHANNEL-$BUILD_ABI.apk"

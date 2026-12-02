@@ -6,6 +6,8 @@ on:
       - '.github/workflows/qa-android-firebase-startup.yml'
       - 'gradle/firebase.gradle'
       - 'Tools/release/qa_startup_trace.py'
+      - 'Tools/release/qa_smoke_dev.sh'
+      - 'Tools/release/qa_dev_ui_probe.py'
 
 permissions:
   contents: read
@@ -82,7 +84,7 @@ jobs:
             sudo chmod u+rw /dev/kvm
           fi
           test -r /dev/kvm && test -w /dev/kvm
-      - name: Check cold start on Android 15 (x86_64)
+      - name: Smoke-test fresh install, onboarding and lifecycle on Android 15 (x86_64)
         uses: ReactiveCircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
         with:
           api-level: 35
@@ -91,4 +93,4 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 900
           disable-animations: true
-          script: adb shell cmd connectivity airplane-mode enable && adb shell svc wifi disable && bash Tools/release/qa_replay_candidate.sh "$RUNNER_TEMP/qa-dev.apk" phone
+          script: bash -c 'set -e; adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; status=0; bash Tools/release/qa_smoke_dev.sh "$RUNNER_TEMP/qa-dev.apk" phone || status=1; bash Tools/release/qa_smoke_dev.sh "$RUNNER_TEMP/qa-dev.apk" tablet-layout || status=1; exit "$status"'

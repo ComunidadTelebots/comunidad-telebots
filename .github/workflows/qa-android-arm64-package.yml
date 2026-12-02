@@ -118,7 +118,35 @@ jobs:
           "$tools/zipalign" -c -P 16 4 "$apk"
           echo 'ZIP alignment 16 KiB: PASS'
           echo 'INSTALL/BOOT/16 KiB runtime: NOT VERIFIED (cross-build only)'
-          echo 'UPDATE/DISTRIBUTION: NOT VERIFIED (disposable signing, no APK upload)'
+          echo 'UPDATE/DISTRIBUTION: NOT VERIFIED (disposable signing; diagnostic artifact only)'
+      - name: Prepare clearly labelled ARM64 diagnostic download
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/telebots-arm64-diagnostic"
+          mkdir -p "$out"
+          install -m 644 "$RUNNER_TEMP/qa-dev.apk" "$out/telebots-dev-arm64-QA-only.apk"
+          cd "$out"
+          sha256sum telebots-dev-arm64-QA-only.apk > SHA256SUMS.txt
+          {
+            printf 'Commit: %s\n' "$CANDIDATE_SHA"
+            echo 'Solo diagnóstico: Firebase sintético y firma temporal.'
+            echo 'No se ha probado instalación, arranque ni inicio de sesión en ARM64.'
+            echo 'No es una actualización ni una APK de distribución.'
+          } > LEEME.txt
+      - name: Save ARM64 diagnostic APK in GitHub Actions
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: telebots-dev-arm64-QA-only-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/telebots-arm64-diagnostic/telebots-dev-arm64-QA-only.apk
+            ${{ runner.temp }}/telebots-arm64-diagnostic/SHA256SUMS.txt
+            ${{ runner.temp }}/telebots-arm64-diagnostic/LEEME.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
       - name: Remove disposable build inputs
         if: always()
         shell: bash

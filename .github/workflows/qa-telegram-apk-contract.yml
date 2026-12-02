@@ -1,0 +1,26 @@
+name: Android QA · Contrato de publicación Telegram
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/qa-telegram-apk-contract.yml'
+      - 'Tools/release/telegram_apk_preflight.py'
+      - 'Tools/tests/test_telegram_apk_preflight.py'
+      - 'Tools/telegram-serverless/**'
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Validate release gate without sending or deploying
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=Tools/release python3 Tools/tests/test_telegram_apk_preflight.py
+          node --input-type=module --check < Tools/telegram-serverless/tgcloud/handlers/message.js
+          node --input-type=module --check < Tools/telegram-serverless/tgcloud/lib/release-config.js

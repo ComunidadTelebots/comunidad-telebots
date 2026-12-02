@@ -18,6 +18,9 @@ FAMILIES = {
     'Default FirebaseApp is not initialized': 'Firebase default app not initialized',
 }
 PROCESS = re.compile(r'^Process: (org\.comunidadtelebots\.dev(?::[\w.]+)?), PID: (\d+)\s*$')
+PROVIDER = re.compile(
+    rf'^java\.lang\.RuntimeException:\s+Unable to get provider ((?:{IDENT}\.)+{IDENT}):'
+)
 FATAL = re.compile(r'^FATAL EXCEPTION(?::|$)')
 PACKAGE_FIELD = re.compile(r'(?:^|[,\[])\s*org\.comunidadtelebots\.dev(?::[\w.]+)?\s*(?=,|\])')
 
@@ -56,6 +59,9 @@ def report(lines):
         m = EXCEPTION.match(body)
         if m:
             findings.append('Exception: ' + m[1])
+            provider = PROVIDER.match(body)
+            if provider:
+                findings.append('Provider class: ' + provider[1])
             for signal, label in FAMILIES.items():
                 if signal in body:
                     findings.append('Failure phase: ' + label)
@@ -63,7 +69,13 @@ def report(lines):
         if m:
             owner = 'App frame' if m[1].startswith(('org.telegram.', 'org.comunidadtelebots.')) else 'Stack frame'
             findings.append(f'{owner}: {m[1]} ({m[2]})')
-    return list(dict.fromkeys(findings))[:25]
+    findings = list(dict.fromkeys(findings))
+    if len(findings) > 25:
+        signals = [item for item in findings if not item.startswith(('Stack frame:', 'App frame:'))]
+        owned = [item for item in findings if item.startswith('App frame:')]
+        external = [item for item in findings if item.startswith('Stack frame:')]
+        findings = (signals + owned + external)[:25]
+    return findings
 
 
 if __name__ == '__main__':

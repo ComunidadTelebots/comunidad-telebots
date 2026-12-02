@@ -29,12 +29,13 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(report([
             line(17, 'AndroidRuntime', 'FATAL EXCEPTION: main'),
             line(17, 'AndroidRuntime', 'Process: org.comunidadtelebots.dev, PID: 17'),
-            line(17, 'AndroidRuntime', 'java.lang.RuntimeException: Unable to get provider secret.account'),
+            line(17, 'AndroidRuntime', 'java.lang.RuntimeException: Unable to get provider com.example.StartupProvider: provider-info-token=secret-value'),
             line(17, 'AndroidRuntime', '    at x.y.a.<init>(SourceFile:42)'),
             line(17, 'AndroidRuntime', '    at android.app.ActivityThread.installProvider(Unknown Source)'),
             line(17, 'AndroidRuntime', '    at x.y.a.a(/private/user/path.java:42)'),
         ]), [
             'App fatal exception', 'Exception: java.lang.RuntimeException',
+            'Provider class: com.example.StartupProvider',
             'Failure phase: provider initialization',
             'Stack frame: x.y.a.<init> (SourceFile:42)',
             'Stack frame: android.app.ActivityThread.installProvider (Unknown Source)',

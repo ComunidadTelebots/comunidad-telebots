@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'ComunidadTelebots/Telegram'
+    if: github.repository_id == '1124928008'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     environment: android-${{ inputs.format == 'play-aab' && 'stable' || inputs.channel || 'dev' }}
